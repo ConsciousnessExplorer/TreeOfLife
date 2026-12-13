@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tree of Life — Three-Hexagon Editor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f3ef;color:#242822;font:15px system-ui,-apple-system,sans-serif}header{padding:18px 24px;border-bottom:1px solid #d9dcd4;background:white}h1{font-size:23px;margin:0 0 4px}header p{margin:0;color:#59645a;font-size:13px}main{display:grid;grid-template-columns:300px minmax(0,1fr);max-width:1150px;margin:auto;gap:16px;padding:16px}aside,section{background:white;border:1px solid #d9dcd4;border-radius:12px;padding:18px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:#647267;margin:0 0 12px}fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{opacity:.55}label{display:block;margin:9px 0 5px;font-size:13px;font-weight:550}label output{float:right;font-variant-numeric:tabular-nums;color:#536659}input,select,button{font:inherit}input[type=range]{width:100%;accent-color:#386d53;margin:0 0 5px}input[type=text],select{width:100%;border:1px solid #c6cec6;border-radius:5px;padding:7px;background:white;color:#242822}input[type=color]{width:100%;height:34px;border:1px solid #c6cec6;background:white;border-radius:5px;padding:3px}input[type=checkbox]{accent-color:#386d53;margin-right:8px}label.check{display:flex;align-items:center;font-weight:400}hr{border:0;border-top:1px solid #e1e4dc;margin:17px 0}.buttons{display:grid;grid-template-columns:1fr 1fr;gap:7px}button{cursor:pointer;border:1px solid #c6cec6;background:white;color:#24372b;padding:9px 6px;border-radius:6px;font-size:13px}button:hover:not(:disabled){background:#edf4ef}button.primary{background:#386d53;color:white;border-color:#386d53}button.primary:hover:not(:disabled){background:#2c5641}button:disabled{cursor:default}#status{font-size:12px;color:#536659;min-height:32px;overflow-wrap:anywhere;margin:12px 0 0}#diagram{display:flex;align-items:center;justify-content:center;min-height:400px}#diagram svg{width:100%;height:auto;max-height:calc(100vh - 130px);min-height:350px}#diagram [data-node]{cursor:pointer}#diagram text{user-select:none}section{display:flex;flex-direction:column;justify-content:center;align-self:start}.hint{font-size:12px;color:#657166;text-align:center;margin:7px 0 0}#loading{color:#536659;text-align:center} @media(max-width:700px){main{grid-template-columns:1fr;padding:9px;gap:9px}section{grid-row:1;padding:6px}#diagram{min-height:250px}#diagram svg{max-height:65vh;min-height:250px}aside{padding:15px}header{padding:12px}}
+</style></head><body><header><h1>Tree of Life</h1><p>Three-hexagon editor · Python running locally in your browser</p></header><main><aside><fieldset id="controls" disabled><h2>Geometry</h2><label for="diameter">Circle diameter (% of pillar gap)<output id="diameterVal"></output></label><input id="diameter" type="range" min="15" max="55" step="1"><label for="font">Text size (%)<output id="fontVal"></output></label><input id="font" type="range" min="65" max="140" step="1"><hr><h2>Selected sphere</h2><label for="sphere">Sphere</label><select id="sphere"></select><label for="individual">Individual size (%)<output id="individualVal"></output></label><input id="individual" type="range" min="50" max="125" step="1"><label for="name">Name</label><input id="name" type="text"><label for="meaning">Meaning</label><input id="meaning" type="text"><label for="color">Color</label><input id="color" type="color"><hr><h2>Display</h2><label class="check"><input id="guides" type="checkbox">Show hexagon guides</label><label class="check"><input id="paths" type="checkbox">Show 22 paths</label><label class="check"><input id="daath" type="checkbox">Show Daath</label><hr><h2>Files &amp; settings</h2><div class="buttons"><button class="primary" id="svg">Export SVG</button><button id="png">Export PNG</button><button id="save">Save JSON</button><button id="load">Load JSON</button><button id="reset">Reset defaults</button><button id="saveNow">Save locally</button></div><input id="file" type="file" accept=".json,application/json" hidden></fieldset><p id="status" role="status" aria-live="polite">Loading Python…</p></aside><section><div id="diagram"><p id="loading">Loading Pyodide and the Python geometry engine…</p></div><p class="hint">Click any sphere to edit it. Changes are saved locally when browser storage is available.</p></section></main>
+<script id="python-source" type="text/plain">import math
+import json
+import re
+from xml.sax.saxutils import escape
+
+PILLAR_GAP = math.sqrt(3)
+
+def hexagon(index):
+    y = float(index)
+    x = PILLAR_GAP / 2
+    return ((0, y), (x, y+.5), (x, y+1.5), (0, y+2),
+            (-x, y+1.5), (-x, y+.5))
+
+HEXAGONS = tuple(hexagon(i) for i in range(3))
+# Edit these defaults here, or use the app and let it save your changes.
+# A saved JSON file takes precedence over these factory defaults.
+DEFAULT_DIAMETER = 30
+DEFAULT_FONT_SCALE = 100
+DEFAULT_INDIVIDUAL_SIZE = 100
+DEFAULT_GUIDES = True
+DEFAULT_PATHS = False
+DEFAULT_DAATH = True
+
+GUIDE_COLORS = ('#D62728', '#308020', '#195DDF')
+# Map each sphere to a vertex of one of the three hexagons.
+# Shared vertices are geometrically identical by construction.
+VERTICES = {
+    '1': (0, 0), '2': (0, 1), '3': (0, 5), 'D': (1, 0),
+    '4': (0, 2), '5': (0, 4), '6': (0, 3),
+    '7': (1, 2), '8': (1, 4), '9': (1, 3), '10': (2, 3),
+}
+LABELS = {
+    '1': ('Kether', 'Awareness', '#FFFFFF'),
+    '2': ('Chokmah', 'Wisdom', '#A0A0A0'),
+    '3': ('Binah', 'Understanding', '#111111'),
+    'D': ('Daath', 'Knowledge', '#E5E5E5'),
+    '4': ('Chesed', 'Mercy', '#2455C3'),
+    '5': ('Geburah', 'Strength', '#C52232'),
+    '6': ('Tiphareth', 'Beauty', '#F4CE38'),
+    '7': ('Netzach', 'Victory', '#168447'),
+    '8': ('Hod', 'Splendor', '#F28C28'),
+    '9': ('Yesod', 'Foundation', '#7544A6'),
+    '10': ('Malkuth', 'Manifestation', '#80502E'),
+}
+NODES = {k: (*HEXAGONS[i][j], *LABELS[k]) for k,(i,j) in VERTICES.items()}
+PATHS = [('1','2'),('1','3'),('1','6'),('2','3'),('2','4'),('2','6'),
+         ('3','5'),('3','6'),('4','5'),('4','6'),('4','7'),('5','6'),
+         ('5','8'),('6','7'),('6','8'),('6','9'),('7','8'),('7','9'),
+         ('7','10'),('8','9'),('8','10'),('9','10')]
+
+def ink(color):
+    rgb = [int(color[i:i+2], 16)/255 for i in (1,3,5)]
+    lin = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in rgb]
+    luminance = sum(a*b for a,b in zip(lin, (.2126,.7152,.0722)))
+    return '#000000' if luminance >= .179 else '#FFFFFF'
+
+def factory_settings():
+    return {
+        'version': 1,
+        'diameter_percent': DEFAULT_DIAMETER,
+        'text_size_percent': DEFAULT_FONT_SCALE,
+        'show_hexagon_guides': DEFAULT_GUIDES,
+        'show_paths': DEFAULT_PATHS,
+        'show_daath': DEFAULT_DAATH,
+        'spheres': {k: {'name': n[2], 'meaning': n[3], 'color': n[4],
+                        'size_percent': DEFAULT_INDIVIDUAL_SIZE}
+                    for k, n in NODES.items()},
+    }
+
+
+def validate_settings(data):
+    """Validate a project before applying it; missing entries use defaults."""
+    if not isinstance(data, dict) or data.get('version', 1) != 1:
+        raise ValueError('Unsupported settings format.')
+    result = factory_settings()
+    def number(value, low, high, key):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError(f'{key} must be a number from {low} to {high}.')
+        return value
+    for k, lo, hi in [('diameter_percent', 15, 55), ('text_size_percent', 65, 140)]:
+        if k in data: result[k] = number(data[k], lo, hi, k)
+    for k in ('show_hexagon_guides', 'show_paths', 'show_daath'):
+        if k in data:
+            if not isinstance(data[k], bool): raise ValueError(f'{k} must be true or false.')
+            result[k] = data[k]
+    spheres = data.get('spheres', {})
+    if not isinstance(spheres, dict): raise ValueError('spheres must be an object.')
+    for k, defaults in result['spheres'].items():
+        item = spheres.get(k, {})
+        if not isinstance(item, dict): raise ValueError(f'Sphere {k} must be an object.')
+        for field in ('name', 'meaning', 'color'):
+            if field in item:
+                value = item[field]
+                if not isinstance(value, str): raise ValueError(f'Sphere {k}: {field} must be text.')
+                if field == 'color' and not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+                    raise ValueError(f'Sphere {k}: color must be #RRGGBB.')
+                defaults[field] = value
+        if 'size_percent' in item:
+            defaults['size_percent'] = number(item['size_percent'], 50, 125, f'Sphere {k} size')
+    return result
+
+
+
+def scene(data, w=600, h=900):
+    data = validate_settings(data)
+    maxr = PILLAR_GAP * .55 * 1.25 / 2
+    scale = min((w-36)/(PILLAR_GAP+2*maxr), (h-36)/(4+2*maxr))
+    def point(x,y): return w/2+x*scale, h/2+(y-2)*scale
+    g = {k:(*point(n[0],n[1]), scale*PILLAR_GAP*data['diameter_percent']/200*data['spheres'][k]['size_percent']/100) for k,n in NODES.items()}
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="Tree of Life, three hexagon construction">', '<rect width="100%" height="100%" fill="white"/>']
+    if data['show_paths']:
+        for a,b in PATHS:
+            x,y,r=g[a]; X,Y,R=g[b]; d=math.hypot(X-x,Y-y)
+            if d>r+R:
+                out.append(f'<line x1="{x+(X-x)*r/d}" y1="{y+(Y-y)*r/d}" x2="{X-(X-x)*R/d}" y2="{Y-(Y-y)*R/d}" stroke="#777" stroke-width="1.5"/>')
+    labels_out=[]
+    for k,(x,y,r) in g.items():
+        if k=='D' and not data['show_daath']: continue
+        n=data['spheres'][k]; color=n['color']; fg=ink(color)
+        dash=' stroke-dasharray="6 4"' if k=='D' else ''
+        out.append(f'<circle data-node="{k}" cx="{x}" cy="{y}" r="{r}" fill="{color}" stroke="#333" stroke-width="1.8"{dash}/>')
+        labels=([k] if k!='D' else [])+[n['name'],n['meaning']]
+        size=max(1,min(r*.38*data['text_size_percent']/100,1.4*r/(len(labels)*1.2)))
+        for i,label in enumerate(labels):
+            yy=y+(i-(len(labels)-1)/2)*size*1.18
+            weight='bold' if i==0 else 'normal'
+            labels_out.append(f'<text data-node="{k}" data-maxwidth="{1.65*r}" x="{x}" y="{yy}" fill="{fg}" font-family="Helvetica,Arial,sans-serif" font-size="{size}" font-weight="{weight}" text-anchor="middle" dominant-baseline="central">{escape(label)}</text>')
+    if data['show_hexagon_guides']:
+        for color,vertices in zip(GUIDE_COLORS,HEXAGONS):
+            points=' '.join(f'{x},{y}' for x,y in map(lambda v:point(*v),vertices))
+            out.append(f'<polygon points="{points}" fill="none" stroke="{color}" stroke-width="1.5" stroke-dasharray="6 4" pointer-events="none"/>')
+    return ''.join(out+labels_out+['</svg>'])
+
+def render_json(raw): return scene(json.loads(raw))
+def validate_json(raw): return json.dumps(validate_settings(json.loads(raw)),ensure_ascii=False)
+</script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), KEY='tree-of-life-hexagons-v1';
+let py, data, selected='1', renderPy, validatePy, pending=false;
+const status=s=>{$('status').textContent=s};
+const fields={diameter:'diameter_percent',font:'text_size_percent',guides:'show_hexagon_guides',paths:'show_paths',daath:'show_daath'};
+function store(){try{localStorage.setItem(KEY,JSON.stringify(data));status('Settings saved in this browser.')}catch(e){status('Browser storage unavailable. Use Save JSON to keep settings.')}}
+function sync(){for(const [id,key] of Object.entries(fields)){const el=$(id);if(el.type==='checkbox')el.checked=data[key];else el.value=data[key];}syncSphere();}
+function syncSphere(){const s=data.spheres[selected];$('sphere').value=selected;$('individual').value=s.size_percent;$('name').value=s.name;$('meaning').value=s.meaning;$('color').value=s.color;updateOutputs();}
+function updateOutputs(){for(const id of ['diameter','font','individual'])$(id+'Val').textContent=$(id).value+'%';}
+function draw(){pending=false;try{$('diagram').innerHTML=renderPy(JSON.stringify(data));fitLabels();}catch(e){status('Drawing error: '+e.message);}}
+function fitLabels(){const groups={};for(const t of $('diagram').querySelectorAll('text[data-node]'))(groups[t.dataset.node]??=[]).push(t);for(const ts of Object.values(groups)){let factor=1;for(const t of ts){const width=t.getComputedTextLength();if(width>0)factor=Math.min(factor,Number(t.dataset.maxwidth)/width);}if(factor<1){const mid=(Number(ts[0].getAttribute('y'))+Number(ts[ts.length-1].getAttribute('y')))/2;for(const t of ts){t.setAttribute('font-size',Number(t.getAttribute('font-size'))*factor);t.setAttribute('y',mid+(Number(t.getAttribute('y'))-mid)*factor);}}}}
+function refresh(){updateOutputs();store();if(!pending){pending=true;requestAnimationFrame(draw);}}
+function select(k){if(data.spheres[k]){selected=k;syncSphere();}}
+function options(){const el=$('sphere');el.replaceChildren();for(const k of ['1','2','3','D','4','5','6','7','8','9','10']){const opt=document.createElement('option');opt.value=k;opt.textContent=(k==='D'?'':k+' — ')+data.spheres[k].name;el.append(opt);}el.value=selected;}
+function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
+function svgString(){if(pending)draw();return new XMLSerializer().serializeToString($('diagram').querySelector('svg'));}
+async function exportPng(){try{const url=URL.createObjectURL(new Blob([svgString()],{type:'image/svg+xml;charset=utf-8'}));const im=new Image();try{await new Promise((resolve,reject)=>{im.onload=resolve;im.onerror=reject;im.src=url;});const c=document.createElement('canvas');c.width=1200;c.height=1800;c.getContext('2d').drawImage(im,0,0,1200,1800);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error('PNG encoding failed');download(blob,'tree_of_life.png');}finally{URL.revokeObjectURL(url);}}catch(e){status('PNG export failed: '+e);}}
+async function init(){try{if(typeof loadPyodide!=='function')throw Error('Pyodide could not be downloaded. Check your internet connection.');py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'});py.runPython($('python-source').textContent);renderPy=py.globals.get('render_json');validatePy=py.globals.get('validate_json');data=JSON.parse(py.runPython('json.dumps(factory_settings())'));let message='Ready. Settings save automatically.';try{const saved=localStorage.getItem(KEY);if(saved){data=JSON.parse(validatePy(saved));message='Restored saved settings.';}}catch(e){message='Saved settings could not be restored; using defaults. You can load JSON.';}options();sync();draw();$('controls').disabled=false;status(message);
+for(const [id,key] of Object.entries(fields)){$(id).addEventListener($(id).type==='checkbox'?'change':'input',()=>{data[key]=$(id).type==='checkbox'?$(id).checked:Number($(id).value);refresh();});}
+$('sphere').addEventListener('change',()=>select($('sphere').value));$('diagram').addEventListener('click',e=>{const k=e.target.closest('[data-node]')?.dataset.node;if(k)select(k);});
+for(const id of ['individual','name','meaning','color'])$(id).addEventListener('input',()=>{data.spheres[selected][id==='individual'?'size_percent':id]=id==='individual'?Number($(id).value):$(id).value;if(id==='name')options();refresh();});
+$('save').onclick=()=>download(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}),'tree_of_life_settings.json');$('saveNow').onclick=store;$('load').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;try{const next=JSON.parse(validatePy(await f.text()));data=next;options();sync();draw();store();}catch(e){status('Invalid settings: '+e.message);}finally{$('file').value='';}};
+$('reset').onclick=()=>{if(confirm('Restore defaults and replace locally saved settings?')){data=JSON.parse(py.runPython('json.dumps(factory_settings())'));selected='1';options();sync();draw();store();}};
+$('svg').onclick=()=>download(new Blob([svgString()],{type:'image/svg+xml;charset=utf-8'}),'tree_of_life.svg');$('png').onclick=exportPng;
+}catch(e){status('Startup failed: '+e.message);$('loading').textContent='Unable to start Python. Check your connection and reload.';}}
+init();
+</script></body></html>
